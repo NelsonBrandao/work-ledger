@@ -22,6 +22,7 @@ Commands:
   show       Render one task and its description.
   list       List tasks, optionally for the current repository or ready to start.
   search     Search task metadata and descriptions.
+  watch      Print tasks as they enter a list filter, for long-running coordinators.
   edit       Rewrite or extend a task's description.
   claim      Claim a task for a time-bound agent session.
   release    Release the current agent's claim.
@@ -99,6 +100,8 @@ func runWithInput(arguments []string, stdin io.Reader, stdout, stderr io.Writer,
 		return runList(paths, commandArguments, options.json, stdout, stderr)
 	case "search":
 		return runSearch(paths, commandArguments, options.json, stdout, stderr)
+	case "watch":
+		return runWatch(paths, commandArguments, options.json, stdout, stderr)
 	case "claim":
 		return runClaim(paths, commandArguments, options.json, stdout, stderr)
 	case "release":
@@ -233,7 +236,12 @@ func writeResult(stdout io.Writer, asJSON bool, value any, human func()) int {
 
 func writeError(stderr io.Writer, asJSON bool, err error) int {
 	if asJSON {
-		_ = json.NewEncoder(stderr).Encode(map[string]string{"error": err.Error()})
+		result := map[string]string{"error": err.Error()}
+		var taken *externalIDTakenError
+		if errors.As(err, &taken) {
+			result["existing_id"] = taken.existingID
+		}
+		_ = json.NewEncoder(stderr).Encode(result)
 		return 1
 	}
 	fmt.Fprintf(stderr, "work-ledger: %v\n", err)

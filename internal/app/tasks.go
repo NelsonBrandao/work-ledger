@@ -6,11 +6,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/NelsonBrandao/work-ledger/internal/ledger"
+	"github.com/NelsonBrandao/work-ledger/internal/lock"
 	"github.com/NelsonBrandao/work-ledger/internal/repository"
 	"github.com/NelsonBrandao/work-ledger/internal/task"
 )
@@ -23,6 +25,7 @@ type newOptions struct {
 	priority     string
 	parent       string
 	description  string
+	externalIDs  []string
 }
 
 type listOptions struct {
@@ -54,8 +57,16 @@ func runNew(paths ledger.Paths, arguments []string, stdin io.Reader, asJSON bool
 	if err != nil {
 		return writeError(stderr, asJSON, err)
 	}
+	release, err := lockExternalIDs(paths, options.externalIDs)
+	if err != nil {
+		return writeError(stderr, asJSON, err)
+	}
+	defer release()
 	allTasks, err := task.LoadAll(paths.Tasks, paths.Archive)
 	if err != nil {
+		return writeError(stderr, asJSON, err)
+	}
+	if err := checkExternalIDs(allTasks, options.externalIDs); err != nil {
 		return writeError(stderr, asJSON, err)
 	}
 	if options.parent != "" {
@@ -75,6 +86,7 @@ func runNew(paths ledger.Paths, arguments []string, stdin io.Reader, asJSON bool
 	created.Parent = options.parent
 	created.BlockedBy = options.blockedBy
 	created.Tags = options.tags
+	created.LegacyIDs = options.externalIDs
 	created.Body = options.description
 	created, err = task.Create(paths.Tasks, created, task.TakenIDs(allTasks))
 	if err != nil {
@@ -121,6 +133,9 @@ func writeTaskShow(stdout io.Writer, selected task.Task, body string) {
 	fmt.Fprintf(stdout, "Repositories: %s\n", formatRepositoryScopes(selected.Repositories))
 	if len(selected.Tags) > 0 {
 		fmt.Fprintf(stdout, "Tags: %s\n", strings.Join(selected.Tags, ", "))
+	}
+	if len(selected.LegacyIDs) > 0 {
+		fmt.Fprintf(stdout, "Legacy IDs: %s\n", strings.Join(selected.LegacyIDs, ", "))
 	}
 	if selected.Parent != "" {
 		fmt.Fprintf(stdout, "Parent: %s\n", selected.Parent)
@@ -182,7 +197,7 @@ func parseShowArguments(arguments []string) (showOptions, error) {
 }
 
 func runList(paths ledger.Paths, arguments []string, asJSON bool, stdout, stderr io.Writer) int {
-	options, err := parseListArguments(arguments)
+	options, err := parseListArguments("list", arguments)
 	if err != nil {
 		return writeError(stderr, asJSON, err)
 	}
@@ -190,41 +205,16 @@ func runList(paths ledger.Paths, arguments []string, asJSON bool, stdout, stderr
 	if err != nil {
 		return writeError(stderr, asJSON, err)
 	}
-	if options.here && options.repository != "" {
-		return writeError(stderr, asJSON, errors.New("--here and --repo cannot be used together"))
-	}
-	if options.all && (options.here || options.repository != "") {
-		return writeError(stderr, asJSON, errors.New("--all cannot be combined with --here or --repo"))
-	}
-	if options.here {
-		directory, err := os.Getwd()
-		if err != nil {
-			return writeError(stderr, asJSON, fmt.Errorf("determine current directory: %w", err))
-		}
-		context, err := repository.Discover(directory)
-		if err != nil {
-			return writeError(stderr, asJSON, err)
-		}
-		options.repository = repository.ResolveAlias(context.ID, config.RepositoryAliases)
-	} else if options.repository != "" {
-		scope, err := resolveRepositoryScope(options.repository, config)
-		if err != nil {
-			return writeError(stderr, asJSON, err)
-		}
-		options.repository = scope.ID
+	filter, err := resolveListFilter(options, config)
+	if err != nil {
+		return writeError(stderr, asJSON, err)
 	}
 
 	tasks, err := task.LoadAll(paths.Tasks)
 	if err != nil {
 		return writeError(stderr, asJSON, err)
 	}
-	matching := task.FilterTasks(tasks, task.Filter{
-		Repository: options.repository,
-		Parent:     options.parent,
-		Statuses:   options.statuses,
-		Tags:       options.tags,
-		Ready:      options.ready,
-	})
+	matching := task.FilterTasks(tasks, filter)
 	summaries := make([]task.Summary, 0, len(matching))
 	for _, matchedTask := range matching {
 		summaries = append(summaries, matchedTask.Summary())
@@ -233,6 +223,42 @@ func runList(paths ledger.Paths, arguments []string, asJSON bool, stdout, stderr
 	return writeResult(stdout, asJSON, summaries, func() {
 		writeTaskList(stdout, summaries)
 	})
+}
+
+// resolveListFilter checks the scope options shared by list and watch and
+// resolves the repository they name.
+func resolveListFilter(options listOptions, config ledger.Config) (task.Filter, error) {
+	if options.here && options.repository != "" {
+		return task.Filter{}, errors.New("--here and --repo cannot be used together")
+	}
+	if options.all && (options.here || options.repository != "") {
+		return task.Filter{}, errors.New("--all cannot be combined with --here or --repo")
+	}
+	repositoryID := ""
+	if options.here {
+		directory, err := os.Getwd()
+		if err != nil {
+			return task.Filter{}, fmt.Errorf("determine current directory: %w", err)
+		}
+		context, err := repository.Discover(directory)
+		if err != nil {
+			return task.Filter{}, err
+		}
+		repositoryID = repository.ResolveAlias(context.ID, config.RepositoryAliases)
+	} else if options.repository != "" {
+		scope, err := resolveRepositoryScope(options.repository, config)
+		if err != nil {
+			return task.Filter{}, err
+		}
+		repositoryID = scope.ID
+	}
+	return task.Filter{
+		Repository: repositoryID,
+		Parent:     options.parent,
+		Statuses:   options.statuses,
+		Tags:       options.tags,
+		Ready:      options.ready,
+	}, nil
 }
 
 func runSearch(paths ledger.Paths, arguments []string, asJSON bool, stdout, stderr io.Writer) int {
@@ -269,7 +295,7 @@ func parseNewArguments(arguments []string, stdin io.Reader) (newOptions, string,
 	for index := 0; index < len(arguments); index++ {
 		argument := arguments[index]
 		switch argument {
-		case "--repo", "--tag", "--blocked-by", "--kind", "--priority", "--parent", "--title", "--description", "--body":
+		case "--repo", "--tag", "--blocked-by", "--kind", "--priority", "--parent", "--title", "--description", "--body", "--external-id":
 			if index+1 >= len(arguments) {
 				return options, "", fmt.Errorf("%s requires a value", argument)
 			}
@@ -292,6 +318,13 @@ func parseNewArguments(arguments []string, stdin io.Reader) (newOptions, string,
 				titles = append(titles, value)
 			case "--description", "--body":
 				options.description = value
+			case "--external-id":
+				if err := task.ValidateExternalID(value); err != nil {
+					return options, "", err
+				}
+				if !slices.Contains(options.externalIDs, value) {
+					options.externalIDs = append(options.externalIDs, value)
+				}
 			}
 		default:
 			if strings.HasPrefix(argument, "-") {
@@ -313,7 +346,7 @@ func parseNewArguments(arguments []string, stdin io.Reader) (newOptions, string,
 	return options, titles[0], nil
 }
 
-func parseListArguments(arguments []string) (listOptions, error) {
+func parseListArguments(command string, arguments []string) (listOptions, error) {
 	var options listOptions
 	for index := 0; index < len(arguments); index++ {
 		argument := arguments[index]
@@ -347,10 +380,48 @@ func parseListArguments(arguments []string) (listOptions, error) {
 				options.tags = append(options.tags, value)
 			}
 		default:
-			return options, fmt.Errorf("unknown list option %q", argument)
+			return options, fmt.Errorf("unknown %s option %q", command, argument)
 		}
 	}
 	return options, nil
+}
+
+type externalIDTakenError struct {
+	externalID string
+	existingID string
+}
+
+func (err *externalIDTakenError) Error() string {
+	return fmt.Sprintf("external ID %q already belongs to task %s", err.externalID, err.existingID)
+}
+
+// lockExternalIDs keeps two concurrent creates with the same external ID from
+// both passing checkExternalIDs.
+func lockExternalIDs(paths ledger.Paths, externalIDs []string) (func(), error) {
+	var held []lock.Lock
+	release := func() {
+		for _, heldLock := range held {
+			_ = heldLock.Release()
+		}
+	}
+	for _, externalID := range externalIDs {
+		heldLock, err := lock.Acquire(paths.Locks, "external-id:"+externalID, time.Now())
+		if err != nil {
+			release()
+			return nil, fmt.Errorf("external ID %q: %w", externalID, err)
+		}
+		held = append(held, heldLock)
+	}
+	return release, nil
+}
+
+func checkExternalIDs(tasks []task.Task, externalIDs []string) error {
+	for _, externalID := range externalIDs {
+		if existing, found := task.FindExact(tasks, externalID); found {
+			return &externalIDTakenError{externalID: externalID, existingID: existing.ID}
+		}
+	}
+	return nil
 }
 
 func resolveRepositoryScopes(values []string, config ledger.Config) ([]task.RepositoryScope, error) {
@@ -387,6 +458,10 @@ func writeTaskList(stdout io.Writer, tasks []task.Summary) {
 		fmt.Fprintln(stdout, "No tasks found.")
 		return
 	}
+	writeTaskRows(stdout, tasks)
+}
+
+func writeTaskRows(stdout io.Writer, tasks []task.Summary) {
 	width := 0
 	for _, task := range tasks {
 		width = max(width, len(task.ID))

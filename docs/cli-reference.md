@@ -53,7 +53,7 @@ work-ledger new "Title" [--description TEXT|-] \
   [--kind task|bug|investigation|feature] \
   [--priority critical|high|normal|low] \
   [--repo PATH-OR-ID]... [--tag TAG]... \
-  [--parent TASK-ID] [--blocked-by TASK-ID]...
+  [--parent TASK-ID] [--blocked-by TASK-ID]... [--external-id ID]...
 
 work-ledger show TASK-ID [--color auto|always|never]
 work-ledger list [--all | --here | --repo PATH-OR-ID] \
@@ -72,6 +72,20 @@ can be either a Git checkout path or an already-normalized repository ID.
 Repeated flags add multiple repositories, tags, and blockers. A task may have
 no repositories when it is general planning work.
 
+`--external-id` records an identifier from another system, such as
+`sentry:123`, `linear:CON-42`, or `github.com/acme/web#17`, in the task's
+`legacy_ids`, so every command accepts it in place of the task ID
+(`work-ledger show sentry:123`). It is repeatable and also accepted by
+`split`. A value is up to 200 characters of letters, digits, and
+`. _ : / # @ + = -`. The create is rejected when any task, active or archived,
+already has that value as its ID or one of its legacy IDs; the error names the
+existing task, and with `--json` the error object on standard error also
+carries it, so a program can update that task instead:
+
+```json
+{"error":"external ID \"sentry:123\" already belongs to task crash-in-checkout","existing_id":"crash-in-checkout"}
+```
+
 `show` renders a metadata header (including repositories, tags, relationships,
 claim, and timestamps) before the full Markdown body. On an interactive
 terminal, Markdown is rendered with headings, lists, links, tables, and
@@ -83,10 +97,51 @@ mode. JSON output includes the original Markdown body and the current `etag`.
 unscoped list, `--here` detects the current Git repository, and `--ready`
 returns unblocked `todo` work plus stale tasks: tasks still `active` whose
 claim expired because the session that held it stopped. JSON summaries include
-`stale`, `claim`, `parent`, and the task file's `path`. Multiple `--status` or `--tag` values are
+`stale`, `claim`, `parent`, `legacy_ids`, and the task file's `path`. Multiple `--status` or `--tag` values are
 an OR filter within that field. `search` matches titles, structured metadata,
 and descriptions case-insensitively. When the words never appear together, it
 returns the tasks that match any of them, those matching the most words first.
+
+## Watching for new work
+
+```sh
+work-ledger watch [--all | --here | --repo PATH-OR-ID] \
+  [--ready] [--status STATUS]... [--tag TAG]... [--parent TASK-ID] \
+  [--cursor NAME] [--once] [--interval DURATION] [--timeout DURATION]
+```
+
+`watch` is for a long-running coordinator, such as an agent session that runs
+`work-ledger --json watch --tag x --ready --cursor main --once` as a background
+command and handles each batch when it exits. It takes the same filters as
+`list`, polls the active tasks every `--interval` (a Go duration, default
+`2s`), and prints each task that enters the filtered set. A task is printed
+once while it stays in the set; when it leaves (claimed, closed, retagged) and
+later comes back, for example when it is released to `todo`, it is printed
+again.
+
+Without `--cursor`, the tasks that already match are printed first. With
+`--cursor NAME`, the tasks already printed are remembered in
+`.runtime/cursors/NAME.json` under the ledger home, so a later run with the
+same name prints only tasks that entered since. The cursor is saved after each
+batch is written, so delivery is at least once. A name is up to 128 letters,
+digits, `.`, `_`, `:`, or `-`.
+
+`--once` exits 0 after the first non-empty batch. `--timeout` exits 0 once the
+duration has passed, so with `--once` it prints nothing when no task arrived;
+`0`, the default, waits forever. SIGINT and SIGTERM also exit 0. Bad filters
+and a ledger that cannot be read at the first poll exit non-zero; a read error
+on a later poll, such as a task file being replaced, is reported on standard
+error and retried.
+
+With `--json`, each task is one line holding the same object as an element of
+`list --json`:
+
+```json
+{"id":"crash-in-checkout","title":"Crash in checkout","kind":"bug","status":"todo","priority":"normal","repositories":[],"tags":["x"],"updated_at":"2026-12-04T10:00:00Z","legacy_ids":["sentry:123"],"path":"/Users/me/.work-ledger/tasks/crash-in-checkout.md"}
+```
+
+Without `--json`, each task is one row in `list`'s format. Output is flushed
+after every batch.
 
 ## Claims, descriptions, and updates
 
