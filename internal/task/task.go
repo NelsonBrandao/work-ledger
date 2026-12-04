@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -97,6 +98,7 @@ type Summary struct {
 	Claim        *Claim            `json:"claim,omitempty"`
 	Stale        bool              `json:"stale,omitempty"`
 	UpdatedAt    string            `json:"updated_at"`
+	LegacyIDs    []string          `json:"legacy_ids,omitempty"`
 	Path         string            `json:"path,omitempty"`
 }
 
@@ -252,18 +254,40 @@ func LoadAll(directories ...string) ([]Task, error) {
 	return tasks, nil
 }
 
-// Find resolves an exact ID or legacy ID, then a unique ID prefix.
-func Find(tasks []Task, identifier string) (Task, error) {
-	identifier = strings.TrimSpace(identifier)
+const maxExternalIDLength = 200
+
+var externalIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:/#@+=-]+$`)
+
+// ValidateExternalID accepts identifiers from other systems, such as
+// sentry:123 or github.com/acme/web#42, that are safe to type unquoted.
+func ValidateExternalID(value string) error {
+	if len(value) > maxExternalIDLength || !externalIDPattern.MatchString(value) {
+		return fmt.Errorf("external ID %q is invalid: use up to %d letters, digits, and . _ : / # @ + = -", value, maxExternalIDLength)
+	}
+	return nil
+}
+
+// FindExact returns the task whose ID or one of whose legacy IDs is exactly
+// identifier, without prefix matching.
+func FindExact(tasks []Task, identifier string) (Task, bool) {
 	for _, task := range tasks {
 		if task.ID == identifier {
-			return task, nil
+			return task, true
 		}
 		for _, legacyID := range task.LegacyIDs {
 			if legacyID == identifier {
-				return task, nil
+				return task, true
 			}
 		}
+	}
+	return Task{}, false
+}
+
+// Find resolves an exact ID or legacy ID, then a unique ID prefix.
+func Find(tasks []Task, identifier string) (Task, error) {
+	identifier = strings.TrimSpace(identifier)
+	if task, found := FindExact(tasks, identifier); found {
+		return task, nil
 	}
 	var matches []Task
 	if identifier != "" {
@@ -371,6 +395,7 @@ func (task Task) Summary() Summary {
 		Claim:        task.Claim,
 		Stale:        task.IsStale(time.Now()),
 		UpdatedAt:    task.UpdatedAt,
+		LegacyIDs:    task.LegacyIDs,
 		Path:         task.Path,
 	}
 }

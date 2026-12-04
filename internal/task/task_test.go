@@ -210,3 +210,33 @@ func TestFilterTasksReadyAndSearch(t *testing.T) {
 		t.Errorf("matching tasks = %#v", matching)
 	}
 }
+
+func TestValidateExternalID(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"sentry:123", "linear:CON-42", "github.com/acme/web#17", "log:a.b_c-d", "x@y+z=1"} {
+		if err := ValidateExternalID(value); err != nil {
+			t.Errorf("ValidateExternalID(%q) = %v, want nil", value, err)
+		}
+	}
+	for _, value := range []string{"", "has space", "tab\there", "new\nline", "quote\"d", "semi;colon", strings.Repeat("a", 201)} {
+		if err := ValidateExternalID(value); err == nil {
+			t.Errorf("ValidateExternalID(%q) = nil, want an error", value)
+		}
+	}
+}
+
+func TestFindExactMatchesIDsAndLegacyIDsOnly(t *testing.T) {
+	t.Parallel()
+
+	tasks := []Task{{ID: "fix-login"}, {ID: "triage-crash", LegacyIDs: []string{"sentry:123"}}}
+	if found, ok := FindExact(tasks, "sentry:123"); !ok || found.ID != "triage-crash" {
+		t.Fatalf("FindExact(sentry:123) = %v, %v", found.ID, ok)
+	}
+	if found, ok := FindExact(tasks, "fix-login"); !ok || found.ID != "fix-login" {
+		t.Fatalf("FindExact(fix-login) = %v, %v", found.ID, ok)
+	}
+	if _, ok := FindExact(tasks, "fix"); ok {
+		t.Fatal("FindExact matched a prefix")
+	}
+}

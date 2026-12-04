@@ -84,6 +84,7 @@ var primeCommandLines = []string{
 	"work-ledger split <parent-id> <title> [same options as new]",
 	"work-ledger list [--here] [--ready] [--status STATUS]... [--tag TAG]... [--parent ID]",
 	"work-ledger search <words>",
+	"work-ledger watch [list filters] [--once] [--cursor NAME]   (prints tasks as they enter the filter)",
 	"work-ledger show <id>",
 	"work-ledger edit <id> [--append] [TEXT]   (TEXT from stdin when omitted)",
 	"work-ledger claim <id> | release <id> | close <id> [outcome]",
@@ -95,22 +96,25 @@ var primeCommands = []primeCommand{
 	{Name: "init", Syntax: "work-ledger init", Purpose: "Create or validate the private ledger directory.", Notes: []string{"Creates the configuration, task, archive, template, and runtime-lock directories.", "Safe to run again; it validates an existing configuration and never initializes Git."}},
 	{Name: "doctor", Syntax: "work-ledger doctor", Purpose: "Validate ledger configuration and task files.", Notes: []string{"Checks active and archived tasks, IDs, filenames, and parent/blocker references.", "Does not repair or rewrite task files."}},
 	{Name: "context", Syntax: "work-ledger context", Purpose: "Show the current Git repository identity and ledger location.", Notes: []string{"Reads the current checkout's origin remote without contacting the network.", "Reports whether the selected ledger directory is initialized."}},
-	{Name: "new", Syntax: "work-ledger new <title> [--description TEXT|-] [--kind KIND] [--priority PRIORITY] [--repo PATH-OR-ID]... [--tag TAG]... [--parent ID] [--blocked-by ID]...", Purpose: "Create a todo task.", Notes: []string{"The ID is the title as a short slug, such as fix-flaky-login-test; a four-character suffix is added only when that ID is taken.", "--description - reads the description from standard input. --title is accepted in place of the positional title.", "Repeated --repo, --tag, and --blocked-by options add multiple values.", "Each --repo may be a Git checkout path or a normalized repository ID.", "kind: " + strings.Join(validValues["kind"], ", ") + "; priority: " + strings.Join(validValues["priority"], ", ") + "."}},
+	{Name: "new", Syntax: "work-ledger new <title> [--description TEXT|-] [--kind KIND] [--priority PRIORITY] [--repo PATH-OR-ID]... [--tag TAG]... [--parent ID] [--blocked-by ID]... [--external-id ID]...", Purpose: "Create a todo task.", Notes: []string{"The ID is the title as a short slug, such as fix-flaky-login-test; a four-character suffix is added only when that ID is taken.", "--description - reads the description from standard input. --title is accepted in place of the positional title.", "Repeated --repo, --tag, --blocked-by, and --external-id options add multiple values.", externalIDNote, "Each --repo may be a Git checkout path or a normalized repository ID.", "kind: " + strings.Join(validValues["kind"], ", ") + "; priority: " + strings.Join(validValues["priority"], ", ") + "."}},
 	{Name: "show", Syntax: "work-ledger show <task-id> [--color auto|always|never]", Purpose: "Read one task.", Notes: []string{"Every command that takes a task ID accepts a unique prefix of it, or a legacy ID.", "Human output includes kind, priority, repositories, tags, relationships, claim, and the rendered Markdown description.", "Color defaults to auto: it renders Markdown only on an interactive terminal and preserves raw Markdown when piped. --color always forces ANSI output; --color never renders without ANSI. NO_COLOR disables auto-mode color.", "JSON output contains the original Markdown body and an etag for guarded mutations."}},
 	{Name: "list", Syntax: "work-ledger list [--all | --here | --repo PATH-OR-ID] [--ready] [--status STATUS]... [--tag TAG]... [--parent ID]", Purpose: "List active tasks.", Notes: []string{"--here detects the current Git repository; --ready returns unblocked todo tasks and stale ones.", "A task is stale when it is active but its claim expired: the session that held it stopped without releasing or closing it.", "--all cannot be combined with --here or --repo. Repeated --status and --tag values form an OR filter within that field."}},
 	{Name: "search", Syntax: "work-ledger search <text...>", Purpose: "Case-insensitively search active task metadata and descriptions."},
+	{Name: "watch", Syntax: "work-ledger watch [--all | --here | --repo PATH-OR-ID] [--ready] [--status STATUS]... [--tag TAG]... [--parent ID] [--cursor NAME] [--once] [--interval DURATION] [--timeout DURATION]", Purpose: "Poll active tasks and print each one as it enters the filter.", Notes: []string{"Filters work as in list. A task is printed once when it enters the filtered set; it is printed again only after it leaves the set (claimed, closed, or retagged) and comes back.", "Without --cursor, the tasks that already match are printed first. --cursor NAME remembers the printed tasks in .runtime/cursors/NAME.json under the ledger home, so the next run with that name prints only tasks that entered since; delivery is at least once.", "--once exits after the first non-empty batch; --timeout exits with no further output once DURATION has passed (0, the default, means never). --interval sets the poll period (default 2s).", "With --json, each task is one JSON object per line, shaped like a list --json element. Errors reading the ledger after the first poll are reported on standard error and retried; SIGINT and SIGTERM exit 0."}},
 	{Name: "edit", Syntax: "work-ledger edit <task-id> [--append] [text...] [--if-match ETAG]", Purpose: "Rewrite or extend a task's description.", Notes: []string{"Without --append the text replaces the whole description; it gets the title as its heading unless it starts with its own `# ` heading.", "--append adds the text as a new paragraph at the end.", "Omit the text to read it from standard input.", "Pass the etag from `work-ledger --json show <id>` as --if-match to refuse the edit when the task changed since you read it."}},
 	{Name: "note", Syntax: "work-ledger note <task-id> [text...]", Purpose: "Alias for `work-ledger edit <task-id> --append`, kept for older instructions."},
 	{Name: "claim", Syntax: "work-ledger claim <task-id> [--agent NAME] [--lease DURATION] [--if-match ETAG] [--force]", Purpose: "Set the task active and record a time-bound claim.", Notes: []string{"The default lease is two hours; --lease accepts Go durations such as 30m or 4h.", "The agent name defaults to WORK_LEDGER_AGENT, then to the Claude Code or Codex session, then to manual.", "An expired claim can be taken over; --force replaces one that has not expired."}},
 	{Name: "release", Syntax: "work-ledger release <task-id> [--agent NAME] [--if-match ETAG] [--force]", Purpose: "Release a claim and return an active task to todo.", Notes: []string{"Anyone may release an expired claim; --force is required to release another agent's unexpired claim."}},
 	{Name: "update", Syntax: "work-ledger update <task-id> [--agent NAME] [--if-match ETAG] [--title TITLE] [--kind KIND] [--priority PRIORITY] [--status STATUS] [--parent ID | --clear-parent] [--repo PATH-OR-ID]... [--clear-repos] [--tag TAG]... [--clear-tags] [--blocked-by ID]... [--clear-blocked-by]", Purpose: "Change explicit task metadata.", Notes: []string{"Supplying any --repo, --tag, or --blocked-by flag replaces that complete list; include every value to keep.", "Use --clear-repos, --clear-tags, or --clear-blocked-by to empty a list explicitly.", "status: " + strings.Join(validValues["status"], ", ") + ".", "Use the etag from `work-ledger --json show <id>` as --if-match when another agent may edit the task."}},
-	{Name: "split", Syntax: "work-ledger split <parent-id> <title> [--description TEXT|-] [--kind KIND] [--priority PRIORITY] [--repo PATH-OR-ID]... [--tag TAG]... [--blocked-by ID]...", Purpose: "Create a child task.", Notes: []string{"Repositories and tags inherit from the parent unless replacements are provided."}},
+	{Name: "split", Syntax: "work-ledger split <parent-id> <title> [--description TEXT|-] [--kind KIND] [--priority PRIORITY] [--repo PATH-OR-ID]... [--tag TAG]... [--blocked-by ID]... [--external-id ID]...", Purpose: "Create a child task.", Notes: []string{"Repositories and tags inherit from the parent unless replacements are provided.", externalIDNote}},
 	{Name: "close", Syntax: "work-ledger close <task-id> [outcome] [--agent NAME] [--if-match ETAG] [--force]", Purpose: "Mark a task done, clear its claim, and append the outcome to the description.", Notes: []string{"--force is required when another agent holds an unexpired claim."}},
 	{Name: "archive", Syntax: "work-ledger archive --yes", Purpose: "Move every done or cancelled task into archive/<year>/.", Notes: []string{"Requires --yes because it moves task files."}},
 	{Name: "delete", Syntax: "work-ledger delete <task-id> --yes", Purpose: "Permanently remove an unreferenced active task.", Notes: []string{"Requires --yes and refuses to break parent or blocker references, including references from archived tasks."}},
 	{Name: "prime", Syntax: "work-ledger prime", Purpose: "Print the short agent guide: when to create tasks, how to work them, and the common commands.", Notes: []string{"Point an agent's personal instructions at this command; the guide ships with the CLI, so it changes with each release."}},
 	{Name: "help", Syntax: "work-ledger help [command]", Purpose: "Show general or command-specific usage.", Notes: []string{"`work-ledger <command> --help` and `work-ledger help <command>` are equivalent."}},
 }
+
+const externalIDNote = "--external-id records an ID from another system, such as sentry:123, in legacy_ids so every command accepts it; the create fails, naming the existing task (existing_id in the --json error), when any active or archived task already answers to it."
 
 var validValues = map[string][]string{
 	"kind":     {"task", "bug", "investigation", "feature"},
@@ -289,8 +293,16 @@ func runSplit(paths ledger.Paths, arguments []string, stdin io.Reader, asJSON bo
 	if err != nil {
 		return writeError(stderr, asJSON, err)
 	}
+	release, err := lockExternalIDs(paths, options.externalIDs)
+	if err != nil {
+		return writeError(stderr, asJSON, err)
+	}
+	defer release()
 	allTasks, err := task.LoadAll(paths.Tasks, paths.Archive)
 	if err != nil {
+		return writeError(stderr, asJSON, err)
+	}
+	if err := checkExternalIDs(allTasks, options.externalIDs); err != nil {
 		return writeError(stderr, asJSON, err)
 	}
 	activeTasks, err := task.LoadAll(paths.Tasks)
@@ -317,6 +329,7 @@ func runSplit(paths ledger.Paths, arguments []string, stdin io.Reader, asJSON bo
 	}
 	child.Parent = parent.ID
 	child.BlockedBy = options.blockedBy
+	child.LegacyIDs = options.externalIDs
 	child.Body = options.description
 	if len(options.tags) == 0 {
 		child.Tags = parent.Tags

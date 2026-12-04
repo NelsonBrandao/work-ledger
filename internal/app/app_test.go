@@ -98,7 +98,7 @@ func TestEveryCommandHasHelp(t *testing.T) {
 
 	for _, command := range []string{
 		"init", "doctor", "context", "new", "show", "list", "search", "claim",
-		"release", "edit", "note", "update", "split", "close", "archive", "delete", "prime",
+		"release", "edit", "note", "update", "split", "close", "archive", "delete", "prime", "watch",
 	} {
 		var stdout bytes.Buffer
 		var stderr bytes.Buffer
@@ -422,6 +422,7 @@ func TestPrimeHumanOutputIsSelfContained(t *testing.T) {
 		"Finds:",
 		"work-ledger new <title>",
 		"work-ledger edit <id>",
+		"work-ledger watch",
 		"Ledger home: " + home,
 	} {
 		if !bytes.Contains(prime, []byte(fragment)) {

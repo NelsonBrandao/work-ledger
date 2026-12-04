@@ -27,6 +27,7 @@ type Paths struct {
 	Archive  string
 	Runtime  string
 	Locks    string
+	Cursors  string
 	Template string
 }
 
@@ -39,6 +40,7 @@ func NewPaths(home string) Paths {
 		Archive:  filepath.Join(cleanHome, "archive"),
 		Runtime:  filepath.Join(cleanHome, ".runtime"),
 		Locks:    filepath.Join(cleanHome, ".runtime", "locks"),
+		Cursors:  filepath.Join(cleanHome, ".runtime", "cursors"),
 		Template: filepath.Join(cleanHome, "templates"),
 	}
 }

@@ -11,6 +11,7 @@ write task data into the source repository from which it is invoked.
   tasks/                   # active task Markdown files
   archive/<year>/          # completed or cancelled task files
   .runtime/locks/          # disposable advisory locks
+  .runtime/cursors/        # what each named `watch --cursor` has printed
   templates/               # reserved for future task-template support
 ```
 
@@ -72,7 +73,9 @@ Valid values are:
 
 `repositories`, `parent`, `blocked_by`, `tags`, `claim`, and `legacy_ids` are
 optional. `legacy_ids` lists other IDs a task answers to, such as the ID it had
-in a tracker it was moved from; every command accepts them. A repository can also contain a `paths` list for human context;
+in a tracker it was moved from, or an external ID such as `sentry:123` set
+with `new --external-id`; every command accepts them. `new` and `split`
+refuse an external ID that another task already answers to. A repository can also contain a `paths` list for human context;
 current filtering is by repository ID, not by individual path.
 
 ## Editing safely by hand
