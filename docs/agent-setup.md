@@ -28,7 +28,7 @@ it needs the binary and the private ledger directory in its own environment.
 Install the released CLI without cloning a checkout:
 
 ```sh
-go install github.com/NelsonBrandao/work-ledger/cmd/work-ledger@v0.6.0
+go install github.com/NelsonBrandao/work-ledger/cmd/work-ledger@v0.7.0
 ```
 
 Ensure `$GOBIN` (or `$(go env GOPATH)/bin` when `GOBIN` is unset) is on your

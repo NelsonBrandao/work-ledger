@@ -23,7 +23,7 @@ the same files in any editor.
 Requires Go 1.22.3 or later.
 
 ```sh
-go install github.com/NelsonBrandao/work-ledger/cmd/work-ledger@v0.6.0
+go install github.com/NelsonBrandao/work-ledger/cmd/work-ledger@v0.7.0
 work-ledger init
 ```
 
